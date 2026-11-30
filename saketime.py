@@ -119,15 +119,19 @@ def main():
     except Exception:
         prev, prev_date = {}, None
 
+    # 한자 銘柄명 → 사이트 공식 읽기 (주조장명 읽기에 재사용)
+    yomi_dict = {b["brand"]: b["yomi"] for b in brands
+                 if b["yomi"] and len(b["brand"]) >= 2 and re.search(r"[\u4e00-\u9fff]", b["brand"])}
+
     for b in brands:
         b["tier"] = tier_of(b["national_rank"])
         p = prev.get((b["brand"], b["brewery"]))
         b["prev_rank"] = p
         b["rise"] = (p - b["national_rank"]) if p else None
         b["tier_x"] = bool(prev) and is_rising(b, p)
-        b["brand_ko"] = to_hangul(b["yomi"]) or kanji_to_hangul(b["brand"]) or b["brand"]
+        b["brand_ko"] = to_hangul(b["yomi"]) or kanji_to_hangul(b["brand"], yomi_dict) or b["brand"]
         b["pref_ko"] = pref_ko(b["pref"])
-        b["brewery_ko"] = kanji_to_hangul(b["brewery"])
+        b["brewery_ko"] = kanji_to_hangul(b["brewery"], yomi_dict)
 
     meta = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
             "prev_updated": prev_date, "total": len(brands)}
