@@ -1,0 +1,81 @@
+name: osakeda-watch
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # 10분마다 (UTC 기준, GitHub 사정으로 수 분 지연될 수 있음)
+  workflow_dispatch:          # Actions 탭에서 수동 실행 버튼
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Restore seen list
+        uses: actions/cache/restore@v4
+        with:
+          path: seen.txt
+          key: seen-${{ github.run_id }}
+          restore-keys: seen-
+
+      - name: Check new products
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, urllib.request, urllib.parse
+
+          UA = {"User-Agent": "Mozilla/5.0 (osakeda-watch)"}
+          req = urllib.request.Request("https://osakeda.com/products.json?limit=50", headers=UA)
+          data = json.load(urllib.request.urlopen(req, timeout=30))
+          products = data["products"]
+
+          first_run = not os.path.exists("seen.txt")
+          seen = set() if first_run else set(open("seen.txt").read().split())
+          new = [p for p in products if str(p["id"]) not in seen]
+
+          # seen 목록 갱신 (기존 + 현재)
+          with open("seen.txt", "w") as f:
+              f.write("\n".join(seen | {str(p["id"]) for p in products}))
+
+          if first_run:
+              print(f"첫 실행: {len(products)}개 기록만 하고 알림 없음")
+              raise SystemExit
+          if not new:
+              print("신상품 없음")
+              raise SystemExit
+
+          def info(p):
+              vs = p["variants"]
+              v = vs[0]
+              price = float(v["price"])
+              cmp = float(v["compare_at_price"] or 0)
+              disc = round((1 - price / cmp) * 100) if cmp > price else 0
+              avail = any(x["available"] for x in vs)
+              return p, price, disc, avail
+
+          rows = sorted(map(info, new), key=lambda r: (not r[3], -r[2]))
+          lines = []
+          for p, price, disc, avail in rows:
+              s = f"{p['title']} - ¥{price:,.0f}"
+              if disc: s += f" ({disc}%↓)"
+              if not avail: s += " [품절]"
+              lines.append(s)
+
+          link = "https://osakeda.com/products/" + urllib.parse.quote(rows[0][0]["handle"])
+          body = json.dumps({
+              "topic": os.environ["NTFY_TOPIC"],
+              "title": f"🍶 오사케다 신상품 {len(rows)}건",
+              "message": "\n".join(lines),
+              "click": link,
+              "priority": 5,
+          }).encode()
+          urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/", data=body, method="POST"), timeout=30)
+          print("알림 전송:", *lines, sep="\n")
+          EOF
+
+      - name: Save seen list
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: seen.txt
+          key: seen-${{ github.run_id }}
