@@ -57,7 +57,6 @@ def classify(p):
     if b.get("tier_x"):
         label = f"Tier X ↑{b['rise']}" if b.get("rise") else "Tier X 신규 진입"
         pri, tag = TIER_STYLE["X"]
-        pri = max(pri, TIER_STYLE[tier][0])
     else:
         pri, tag = TIER_STYLE[tier]
     brewery = f" ({b['brewery_ko']})" if b.get("brewery_ko") else ""
@@ -81,18 +80,26 @@ def main():
 
     first_run = not os.path.exists("seen.txt")
     seen = set() if first_run else set(open("seen.txt").read().split())
+    all_ids = {str(p["id"]) for p in products}
     new = [p for p in products if str(p["id"]) not in seen]
-    with open("seen.txt", "w") as f:
-        f.write("\n".join(seen | {str(p["id"]) for p in products}))
-
     test = bool(os.environ.get("TEST_MODE"))
+
+    def save_seen(ids):
+        with open("seen.txt", "w") as f:
+            f.write("\n".join(sorted(ids)))
+
+    if first_run:
+        save_seen(all_ids)                 # 첫 실행: 현재 목록을 기준으로 기록만
+        if not test:
+            print(f"첫 실행: {len(products)}개 기록만 하고 알림 없음")
+            return
     if test:
+        if not first_run:
+            save_seen(seen)                # 테스트는 기록을 건드리지 않음 (진짜 신상품을 삼키지 않도록)
         new = sorted(products, key=lambda p: p["published_at"] or "", reverse=True)[:3]
         print("테스트 모드: 최근 게시 상품 3건 전송")
-    elif first_run:
-        print(f"첫 실행: {len(products)}개 기록만 하고 알림 없음")
-        return
     elif not new:
+        save_seen(seen | all_ids)
         print("신상품 없음")
         return
 
@@ -106,16 +113,24 @@ def main():
     # 중요도 높은 것 → 구매 가능 → 할인율 순으로 발송
     rows.sort(key=lambda r: (-r[5], not r[3], -r[2]))
 
-    for p, price, disc, avail, label, pri, tag, line in rows:
-        s = f"{p['title']}\n¥{price:,.0f}"
-        if disc:
-            s += f" ({disc}%↓)"
-        if not avail:
-            s += " · 품절"
-        title = f"[{label}] 오사케다 신상품" + (" (테스트)" if test else "")
-        notify(title, f"{s}\n🏆 {line}",
-               "https://osakeda.com/products/" + urllib.parse.quote(p["handle"]), pri, tag)
-        print(f"전송(p{pri}) {title} | {p['title']} | {line}")
+    sent = set()
+    try:
+        for p, price, disc, avail, label, pri, tag, line in rows:
+            s = f"{p['title']}\n¥{price:,.0f}"
+            if disc:
+                s += f" ({disc}%↓)"
+            if not avail:
+                s += " · 품절"
+            title = f"[{label}] 오사케다 신상품" + (" (테스트)" if test else "")
+            notify(title, f"{s}\n🏆 {line}",
+                   "https://osakeda.com/products/" + urllib.parse.quote(p["handle"]), pri, tag)
+            sent.add(str(p["id"]))
+            print(f"전송(p{pri}) {title} | {p['title']} | {line}")
+    finally:
+        if not test:
+            # 전송 실패한 신상품은 기록하지 않음 → 다음 실행에서 다시 시도
+            unsent = {str(p["id"]) for p in new} - sent
+            save_seen((seen | all_ids) - unsent)
 
 
 if __name__ == "__main__":
