@@ -114,8 +114,13 @@ def main():
     try:
         with open("saketime_ranking.json", encoding="utf-8") as f:
             old = json.load(f)
-        prev = {(b["brand"], b["brewery"]): b["national_rank"] for b in old["brands"]}
-        prev_date = old["meta"]["updated"]
+        if old["meta"]["updated"][:7] == time.strftime("%Y-%m", time.gmtime()):
+            # 같은 달에 다시 돌린 경우: 지난달 기준을 그대로 유지 (수동 재실행으로 비교 기준이 덮이지 않게)
+            prev = {(b["brand"], b["brewery"]): b.get("prev_rank") for b in old["brands"] if b.get("prev_rank")}
+            prev_date = old["meta"].get("prev_updated")
+        else:
+            prev = {(b["brand"], b["brewery"]): b["national_rank"] for b in old["brands"]}
+            prev_date = old["meta"]["updated"]
     except Exception:
         prev, prev_date = {}, None
 
