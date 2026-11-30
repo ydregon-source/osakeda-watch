@@ -1,4 +1,4 @@
-"""일본어 가나 읽기 → 한글 표기 (오사케다 상품명 스타일: 카/타 등 거센소리, 장음 생략, っ→ㅅ받침, ん→ㄴ받침)"""
+"""일본어 가나 읽기 → 한글 표기 (오사케다 상품명 스타일: 카/타 등 거센소리, u단 장음만 생략, っ→ㅅ받침, ん→ㄴ받침)"""
 import re
 
 _BASE = {
@@ -63,8 +63,7 @@ def to_hangul(kana):
         if c == "っ":
             _add_final(out, 19); i += 1; continue          # ㅅ받침
         if c == "ん":
-            if not _add_final(out, 4):
-                out.append("은")
+            _add_final(out, 4)
             i += 1; continue
         if c == "ー":
             i += 1; continue
@@ -100,8 +99,8 @@ _kks = None
 # 주조장명 접미사 (한자 → 한글 고정 표기)
 _SUFFIX = [
     ("酒造本店", "슈조혼텐"), ("酒造店", "슈조텐"), ("酒造場", "슈조조"), ("酒造所", "슈조쇼"),
-    ("醸造場", "조조조"), ("醸造元", "조조모토"), ("醸造店", "조조텐"), ("合名会社", ""), ("合資会社", ""),
-    ("株式会社", ""), ("酒造", "슈조"), ("醸造", "조조"), ("銘醸", "메이조"), ("酒蔵", "사카구라"),
+    ("醸造場", "조조조"), ("醸造元", "조조모토"), ("醸造店", "조조텐"),
+    ("酒造", "슈조"), ("醸造", "조조"), ("銘醸", "메이조"), ("酒蔵", "사카구라"),
     ("酒場", "사카바"), ("本店", "혼텐"), ("商店", "쇼텐"), ("本家", "혼케"), ("蔵元", "쿠라모토"),
 ]
 
@@ -117,17 +116,16 @@ def _kakasi(text):
         return None
 
 
-_IDX = {}
+_IDX = [None, {}]  # (색인을 만든 dict 객체, 첫 글자별 키 목록)
 
 
 def _index(yd):
-    key = id(yd)
-    if key not in _IDX:
+    if _IDX[0] is not yd:
         m = {}
-        for k in sorted(yd, key=len, reverse=True):
-            m.setdefault(k[0], []).append(k)
-        _IDX.clear(); _IDX[key] = m
-    return _IDX[key]
+        for key in sorted(yd, key=len, reverse=True):
+            m.setdefault(key[0], []).append(key)
+        _IDX[:] = [yd, m]
+    return _IDX[1]
 
 
 def kanji_to_hangul(text, yomi_dict=None):
