@@ -36,14 +36,43 @@ def lookup(p):
     return max(cands, key=lambda b: b["reviews"]) if cands else None
 
 
-def rank_line(p):
-    if not RANK:
-        return ""
-    b = lookup(p)
+# 티어별 ntfy 중요도(1~5)와 아이콘 태그
+TIER_STYLE = {
+    "S": (5, "1st_place_medal"),
+    "X": (5, "chart_with_upwards_trend"),
+    "A": (4, "2nd_place_medal"),
+    "B": (3, "3rd_place_medal"),
+    "C": (2, "sake"),
+    "":  (1, "sake"),   # 100위 밖 / 랭킹 없음
+}
+
+
+def classify(p):
+    """→ (티어 표시, ntfy 우선순위, 태그, 랭킹 설명줄)"""
+    b = lookup(p) if RANK else None
     if not b:
-        return "  🏆 SAKETIME 랭킹 없음"
-    return (f"  🏆 {b['brand']}({b['brewery']}) 전국 {b['national_rank']}위 · "
-            f"{b['pref']} {b['pref_rank']}위/{b['pref_total']} · {b['score']:.2f}점")
+        return "랭킹 없음", 1, "sake", "SAKETIME 랭킹 없음"
+    tier = b.get("tier", "")
+    label = f"Tier {tier}" if tier else "순위권 밖"
+    if b.get("tier_x"):
+        label = f"Tier X ↑{b['rise']}" if b.get("rise") else "Tier X 신규 진입"
+        pri, tag = TIER_STYLE["X"]
+        pri = max(pri, TIER_STYLE[tier][0])
+    else:
+        pri, tag = TIER_STYLE[tier]
+    brewery = f" ({b['brewery_ko']})" if b.get("brewery_ko") else ""
+    line = (f"{b['brand_ko']}{brewery} · 전국 {b['national_rank']}위"
+            + (f" (지난달 {b['prev_rank']}위)" if b.get("tier_x") and b.get("prev_rank") else "")
+            + f" · {b['pref_ko']} {b['pref_rank']}위/{b['pref_total']} · {b['score']:.2f}점")
+    return label, pri, tag, line
+
+
+def notify(title, message, click, priority, tag):
+    body = json.dumps({
+        "topic": os.environ["NTFY_TOPIC"], "title": title, "message": message,
+        "click": click, "priority": priority, "tags": [tag],
+    }).encode()
+    urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/", data=body, method="POST"), timeout=30)
 
 
 def main():
@@ -73,30 +102,20 @@ def main():
         price = float(vs[0]["price"])
         cmp = float(vs[0]["compare_at_price"] or 0)
         disc = round((1 - price / cmp) * 100) if cmp > price else 0
-        rows.append((p, price, disc, any(x["available"] for x in vs)))
-    rows.sort(key=lambda r: (not r[3], -r[2]))
+        rows.append((p, price, disc, any(x["available"] for x in vs), *classify(p)))
+    # 중요도 높은 것 → 구매 가능 → 할인율 순으로 발송
+    rows.sort(key=lambda r: (-r[5], not r[3], -r[2]))
 
-    lines = []
-    for p, price, disc, avail in rows:
-        s = f"{p['title']} - ¥{price:,.0f}"
+    for p, price, disc, avail, label, pri, tag, line in rows:
+        s = f"{p['title']}\n¥{price:,.0f}"
         if disc:
             s += f" ({disc}%↓)"
         if not avail:
-            s += " [품절]"
-        lines.append(s)
-        rl = rank_line(p)
-        if rl:
-            lines.append(rl)
-
-    body = json.dumps({
-        "topic": os.environ["NTFY_TOPIC"],
-        "title": f"🍶 오사케다 신상품 {len(rows)}건" + (" (테스트)" if test else ""),
-        "message": "\n".join(lines),
-        "click": "https://osakeda.com/products/" + urllib.parse.quote(rows[0][0]["handle"]),
-        "priority": 5,
-    }).encode()
-    urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/", data=body, method="POST"), timeout=30)
-    print("알림 전송:", *lines, sep="\n")
+            s += " · 품절"
+        title = f"[{label}] 오사케다 신상품" + (" (테스트)" if test else "")
+        notify(title, f"{s}\n🏆 {line}",
+               "https://osakeda.com/products/" + urllib.parse.quote(p["handle"]), pri, tag)
+        print(f"전송(p{pri}) {title} | {p['title']} | {line}")
 
 
 if __name__ == "__main__":
