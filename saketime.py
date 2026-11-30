@@ -27,8 +27,9 @@ def parse(html):
         name_el = h2.select_one("span") if h2 else None
         info = li.select_one(".brand_info")
         point = li.select_one(".brand_point .point")
-        if not (name_el and info and point):
-            continue
+        score_txt = re.sub(r"[^\d.]", "", point.get_text()) if point else ""
+        if not (name_el and info and score_txt):
+            continue  # 평가 없는 銘柄(-점)은 랭킹 대상 아님
         a = h2.select_one("a")
         href = a.get("href", "") if a else ""
         h2_text = h2.get_text(" ", strip=True)
@@ -40,7 +41,7 @@ def parse(html):
             "yomi": yomi.group(1) if yomi else "",
             "pref": pref.strip(),
             "brewery": brewery.strip(),
-            "score": float(re.sub(r"[^\d.]", "", point.get_text())),
+            "score": float(score_txt),
             "reviews": int(cnt.group(1).replace(",", "")) if cnt else 0,
             "url": BASE + href.split("?")[0] if href.startswith("/") else href.split("?")[0],
         })
