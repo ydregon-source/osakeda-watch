@@ -6,6 +6,7 @@
 """
 import csv, json, re, sys, time, urllib.request
 from bs4 import BeautifulSoup
+from kana_ko import to_hangul, pref_ko, kanji_to_hangul
 
 BASE = "https://www.saketime.jp"
 UA = {"User-Agent": "Mozilla/5.0 (osakeda-watch; personal ranking lookup)"}
@@ -46,6 +47,26 @@ def parse(html):
             "url": BASE + href.split("?")[0] if href.startswith("/") else href.split("?")[0],
         })
     return out
+
+
+def tier_of(rank):
+    if rank <= 20: return "S"
+    if rank <= 40: return "A"
+    if rank <= 60: return "B"
+    if rank <= 100: return "C"
+    return ""
+
+
+def is_rising(b, prev_rank):
+    """급상승 판정: 리뷰 20건 이상 + 현재 300위 이내이면서
+    - 이전 대비 max(15계단, 이전 순위의 30%) 이상 상승, 또는
+    - 이전 목록에 없다가 바로 100위 안에 진입"""
+    r = b["national_rank"]
+    if b["reviews"] < 20 or r > 300:
+        return False
+    if prev_rank is None:
+        return r <= 100
+    return prev_rank - r >= max(15, 0.3 * prev_rank)
 
 
 def competition_rank(items, key):
@@ -89,16 +110,48 @@ def main():
         for b in lst:
             b["pref_total"] = len(lst)
 
-    meta = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "total": len(brands)}
+    # 이전 수집분과 비교 (Tier X: 급상승)
+    try:
+        with open("saketime_ranking.json", encoding="utf-8") as f:
+            old = json.load(f)
+        prev = {(b["brand"], b["brewery"]): b["national_rank"] for b in old["brands"]}
+        prev_date = old["meta"]["updated"]
+    except Exception:
+        prev, prev_date = {}, None
+
+    for b in brands:
+        b["tier"] = tier_of(b["national_rank"])
+        p = prev.get((b["brand"], b["brewery"]))
+        b["prev_rank"] = p
+        b["rise"] = (p - b["national_rank"]) if p else None
+        b["tier_x"] = bool(prev) and is_rising(b, p)
+        b["brand_ko"] = to_hangul(b["yomi"]) or kanji_to_hangul(b["brand"]) or b["brand"]
+        b["pref_ko"] = pref_ko(b["pref"])
+        b["brewery_ko"] = kanji_to_hangul(b["brewery"])
+
+    meta = {"updated": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+            "prev_updated": prev_date, "total": len(brands)}
     with open("saketime_ranking.json", "w", encoding="utf-8") as f:
         json.dump({"meta": meta, "brands": brands}, f, ensure_ascii=False, indent=0)
 
-    cols = ["national_rank", "pref", "pref_rank", "pref_total", "brand", "yomi", "brewery", "score", "reviews", "url"]
+    def tier_label(b):
+        return "X" + (f"/{b['tier']}" if b["tier"] else "") if b["tier_x"] else b["tier"]
+
+    rows = [{
+        "티어": tier_label(b), "전국순위": b["national_rank"],
+        "순위변동": ("신규" if prev and b["prev_rank"] is None else (f"{b['rise']:+d}" if b["rise"] else "")),
+        "현": b["pref_ko"], "현순위": f"{b['pref_rank']}/{b['pref_total']}",
+        "술이름": b["brand_ko"], "주조장": b["brewery_ko"],
+        "점수": b["score"], "리뷰수": b["reviews"], "링크": b["url"],
+    } for b in brands]
     with open("saketime_ranking.csv", "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
-        w.writerows(brands)
-    print(f"완료: {len(brands)}개 銘柄, {len(by_pref)}개 현")
+        w.writerows(rows)
+    xs = [b for b in brands if b["tier_x"]]
+    print(f"완료: {len(brands)}개 銘柄, {len(by_pref)}개 현, Tier X {len(xs)}개")
+    for b in xs[:30]:
+        print(f"  X {b['brand_ko']} {b['prev_rank']}→{b['national_rank']}")
 
 
 if __name__ == "__main__":
