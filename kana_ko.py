@@ -32,7 +32,7 @@ _COMBO = {
     "ゔぁ": "바", "ゔぃ": "비", "ゔぇ": "베", "ゔぉ": "보",
     "しぇ": "셰", "じぇ": "제", "ちぇ": "체", "いぇ": "예",
 }
-_LONG_AFTER = {8, 12, 13, 17}  # ㅗ ㅛ ㅜ ㅠ 뒤의 う/お 는 장음 → 생략
+_LONG_AFTER = {13, 17}  # ㅜ ㅠ 뒤의 う 는 장음 → 생략 (じゅう→주, ゆう→유). お단 뒤 う는 유지 (こうえい→코우에이)
 
 
 def _kata2hira(s):
@@ -68,7 +68,7 @@ def to_hangul(kana):
             i += 1; continue
         if c == "ー":
             i += 1; continue
-        if c in "うお" and out:
+        if c == "う" and out:
             v, f = _vowel(out[-1])
             if f == 0 and v in _LONG_AFTER:
                 i += 1; continue                            # 장음 생략
@@ -97,16 +97,71 @@ def pref_ko(p):
 
 _kks = None
 
+# 주조장명 접미사 (한자 → 한글 고정 표기)
+_SUFFIX = [
+    ("酒造本店", "슈조혼텐"), ("酒造店", "슈조텐"), ("酒造場", "슈조조"), ("酒造所", "슈조쇼"),
+    ("醸造場", "조조조"), ("醸造元", "조조모토"), ("醸造店", "조조텐"), ("合名会社", ""), ("合資会社", ""),
+    ("株式会社", ""), ("酒造", "슈조"), ("醸造", "조조"), ("銘醸", "메이조"), ("酒蔵", "사카구라"),
+    ("酒場", "사카바"), ("本店", "혼텐"), ("商店", "쇼텐"), ("本家", "혼케"), ("蔵元", "쿠라모토"),
+]
 
-def kanji_to_hangul(text):
-    """주조장명 등 한자 → 읽기(pykakasi) → 한글. pykakasi 없으면 빈 문자열."""
+
+def _kakasi(text):
     global _kks
     try:
         if _kks is None:
             import pykakasi
             _kks = pykakasi.kakasi()
-        hira = "".join(t["hira"] for t in _kks.convert(text or ""))
+        return "".join(t["hira"] for t in _kks.convert(text))
     except Exception:
-        return ""
-    hira = re.sub(r"[（）()]", "", hira)
-    return to_hangul(hira)
+        return None
+
+
+_IDX = {}
+
+
+def _index(yd):
+    key = id(yd)
+    if key not in _IDX:
+        m = {}
+        for k in sorted(yd, key=len, reverse=True):
+            m.setdefault(k[0], []).append(k)
+        _IDX.clear(); _IDX[key] = m
+    return _IDX[key]
+
+
+def kanji_to_hangul(text, yomi_dict=None):
+    """주조장명 등 한자 → 한글.
+    1) 앞뒤 법인격 제거, 접미사(酒造/醸造 등)는 고정 표기
+    2) 나머지 중 SAKETIME 銘柄명과 같은 한자는 사이트의 공식 읽기 사용 (新政→あらまさ)
+    3) 그래도 남는 한자는 pykakasi 읽기"""
+    s = re.sub(r"[（）()]|株式会社|合名会社|合資会社|有限会社|\(株\)|\(有\)|㈱|㈲", "", text or "").strip()
+    suffix = ""
+    for k, v in _SUFFIX:
+        if s.endswith(k) and len(s) > len(k):
+            s, suffix = s[: -len(k)], v
+            break
+    yd = yomi_dict or {}
+    idx = _index(yd)
+
+    def hit(pos):
+        for k in idx.get(s[pos], ()):
+            if s.startswith(k, pos):
+                return k
+        return None
+
+    out, i = [], 0
+    while i < len(s):
+        k = hit(i)
+        if k:
+            out.append(yd[k]); i += len(k)
+        else:
+            j = i + 1
+            while j < len(s) and not hit(j):
+                j += 1
+            chunk = s[i:j]
+            kana = _kakasi(chunk)
+            if kana is None:
+                return ""
+            out.append(kana); i = j
+    return (to_hangul("".join(out)) + suffix).strip()
