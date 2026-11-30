@@ -2,8 +2,15 @@ name: osakeda-watch
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # 10분마다 (UTC 기준, GitHub 사정으로 수 분 지연될 수 있음)
-  workflow_dispatch:          # Actions 탭에서 수동 실행 버튼
+    # 한국시간 월~금 12:00~19:00, 20분 간격 (cron은 UTC 기준: KST-9h)
+    - cron: "*/20 3-9 * * 1-5"   # KST 12:00 ~ 18:40
+    - cron: "0 10 * * 1-5"       # KST 19:00
+  workflow_dispatch:             # Actions 탭에서 수동 실행 버튼
+    inputs:
+      test:
+        description: "테스트: 가장 최근 게시 상품 1건으로 알림 보내기"
+        type: boolean
+        default: false
 
 jobs:
   check:
@@ -20,6 +27,7 @@ jobs:
       - name: Check new products
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TEST_MODE: ${{ inputs.test && '1' || '' }}
         run: |
           python3 - <<'EOF'
           import json, os, urllib.request, urllib.parse
@@ -37,10 +45,14 @@ jobs:
           with open("seen.txt", "w") as f:
               f.write("\n".join(seen | {str(p["id"]) for p in products}))
 
-          if first_run:
+          test = bool(os.environ.get("TEST_MODE"))
+          if test:
+              new = [max(products, key=lambda p: p["published_at"] or "")]
+              print("테스트 모드: 최근 게시 상품 1건 전송")
+          elif first_run:
               print(f"첫 실행: {len(products)}개 기록만 하고 알림 없음")
               raise SystemExit
-          if not new:
+          elif not new:
               print("신상품 없음")
               raise SystemExit
 
@@ -64,7 +76,7 @@ jobs:
           link = "https://osakeda.com/products/" + urllib.parse.quote(rows[0][0]["handle"])
           body = json.dumps({
               "topic": os.environ["NTFY_TOPIC"],
-              "title": f"🍶 오사케다 신상품 {len(rows)}건",
+              "title": f"🍶 오사케다 신상품 {len(rows)}건" + (" (테스트)" if test else ""),
               "message": "\n".join(lines),
               "click": link,
               "priority": 5,
